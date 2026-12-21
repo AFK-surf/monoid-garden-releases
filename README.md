@@ -74,7 +74,7 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: AFK-surf/monoid-garden-releases/actions/auth@<full-commit-sha>
+      - uses: AFK-surf/monoid-garden-releases/actions/auth@6e38a3151aec4c2df48b4cf8e4da5bd538d224e6
         with:
           workspace: example-workspace
           rule: release
@@ -83,7 +83,7 @@ jobs:
           target: git
       - run: git clone https://monoid.garden/example-workspace/shop.git
 
-      - uses: AFK-surf/monoid-garden-releases/actions/auth@<full-commit-sha>
+      - uses: AFK-surf/monoid-garden-releases/actions/auth@6e38a3151aec4c2df48b4cf8e4da5bd538d224e6
         with:
           workspace: example-workspace
           rule: release
@@ -94,7 +94,7 @@ jobs:
           tar -czf build.tgz shop
           aws --region us-east-1 s3 cp build.tgz s3://builds/shop/build.tgz
 
-      - uses: AFK-surf/monoid-garden-releases/actions/auth@<full-commit-sha>
+      - uses: AFK-surf/monoid-garden-releases/actions/auth@6e38a3151aec4c2df48b4cf8e4da5bd538d224e6
         with:
           workspace: example-workspace
           rule: release
