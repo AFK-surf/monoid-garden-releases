@@ -1,0 +1,16 @@
+name: Monoid Garden Registry Login
+description: Exchange GitHub Actions OIDC identity for temporary Docker registry credentials.
+inputs:
+  workspace:
+    description: Monoid Garden workspace slug.
+    required: true
+  rule:
+    description: GitHub Actions registry rule name.
+    required: true
+  origin:
+    description: Monoid Garden HTTPS origin.
+    default: https://monoid.garden
+runs:
+  using: node24
+  main: login.cjs
+  post: post.cjs
