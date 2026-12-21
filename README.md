@@ -57,7 +57,7 @@ Run `actions/auth` once per target with only the grants that target needs. Targe
 - `garden` (default): masks the token and exports `GARDEN_TOKEN` and `GARDEN_ORIGIN` for `garden` CLI, REST, and MCP requests.
 - `docker`: writes a job-private `DOCKER_CONFIG` (with Basic username `garden`) and removes it in the job post hook. Set up Buildx after login so it uses that directory.
 - `git`: writes a job-private Git credential store scoped strictly to the configured `origin` via `GIT_CONFIG_COUNT` and removes it in the job post hook. Credentials are never sent to external hosts.
-- `s3`: requests `format: "s3"` (Drive grants only), masks the credentials, and exports `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_SESSION_TOKEN` for S3 clients targeting `<origin>/s3`.
+- `s3`: requests `format: "s3"` (Drive grants only), masks the credentials, and exports `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, and `AWS_ENDPOINT_URL_S3` (`<origin>/s3`) for S3 clients.
 
 ### Example workflow
 
@@ -91,7 +91,8 @@ jobs:
           audience: https://monoid.garden/oidc/01900000-0000-7000-8000-000000000001
           target: s3
       - run: |
-          aws --endpoint-url https://monoid.garden/s3 s3 cp build.tgz s3://builds/shop/build.tgz
+          tar -czf build.tgz shop
+          aws --region us-east-1 s3 cp build.tgz s3://builds/shop/build.tgz
 
       - uses: AFK-surf/monoid-garden-releases/actions/auth@<full-commit-sha>
         with:

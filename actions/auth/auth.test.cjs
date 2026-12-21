@@ -87,6 +87,14 @@ test('OIDC exchange across garden, docker, git, and s3 targets without interfere
           redirect();
         } else if (mode === 'deny') {
           send(403, { error: 'forbidden', detail: gardenToken });
+        } else if (mode === 'grant-mismatch') {
+          const body = JSON.parse(rawBody);
+          send(200, {
+            access_token: nextGardenToken,
+            token_type: 'Bearer',
+            expires_in: 900,
+            grants: [...body.grants, 'unexpected'],
+          });
         } else {
           const body = JSON.parse(rawBody);
           if (body.format === 's3') {
@@ -257,6 +265,7 @@ test('OIDC exchange across garden, docker, git, and s3 targets without interfere
   assert.equal(jobEnv.AWS_ACCESS_KEY_ID, s3KeyId);
   assert.equal(jobEnv.AWS_SECRET_ACCESS_KEY, s3Secret);
   assert.equal(jobEnv.AWS_SESSION_TOKEN, s3Session);
+  assert.equal(jobEnv.AWS_ENDPOINT_URL_S3, `${origin}/s3`);
   assert.equal(jobEnv.GARDEN_TOKEN, gardenToken, 's3 target must not touch GARDEN_TOKEN');
   assert.equal(jobEnv.DOCKER_CONFIG, dockerDir, 's3 target must not touch DOCKER_CONFIG');
   assert.equal(requests[1][4], JSON.stringify({
@@ -305,10 +314,24 @@ test('OIDC exchange across garden, docker, git, and s3 targets without interfere
   assert.equal(jobEnv.AWS_ACCESS_KEY_ID, '');
   assert.equal(jobEnv.AWS_SECRET_ACCESS_KEY, '');
   assert.equal(jobEnv.AWS_SESSION_TOKEN, '');
+  assert.equal(jobEnv.AWS_ENDPOINT_URL_S3, '');
 
-  // Reject empty grants, missing audience, and invalid target
+  // Reject response grants mismatch
+  mode = 'grant-mismatch';
+  const mismatchStep = await runStep({ ...baseInputs, INPUT_GRANTS: 'source', INPUT_TARGET: 'garden' });
+  assert.equal(mismatchStep.status, 1);
+  assert.equal(jobEnv.GARDEN_TOKEN, '');
+
+  // Reject empty grants, uppercase/underscore grants, missing audience, and invalid target; allow long valid grant names
   mode = 'allow';
+  const longGrant = 'a'.repeat(80);
+  nextGardenToken = gardenToken;
+  const longGrantStep = await runStep({ ...baseInputs, INPUT_GRANTS: longGrant, INPUT_TARGET: 'garden' });
+  assert.equal(longGrantStep.status, 0);
+  assert.equal(jobEnv.GARDEN_TOKEN, gardenToken);
   assert.equal((await runStep({ ...baseInputs, INPUT_GRANTS: '   ', INPUT_TARGET: 'garden' })).status, 1);
+  assert.equal((await runStep({ ...baseInputs, INPUT_GRANTS: 'Source', INPUT_TARGET: 'garden' })).status, 1);
+  assert.equal((await runStep({ ...baseInputs, INPUT_GRANTS: 'bad_grant', INPUT_TARGET: 'garden' })).status, 1);
   assert.equal((await runStep({ ...baseInputs, INPUT_GRANTS: 'source', INPUT_AUDIENCE: '', INPUT_TARGET: 'garden' })).status, 1);
   assert.equal((await runStep({ ...baseInputs, INPUT_GRANTS: 'source', INPUT_TARGET: 'unknown' })).status, 1);
 

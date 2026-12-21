@@ -155,6 +155,7 @@ function prepareTarget(target) {
       ['AWS_ACCESS_KEY_ID', ''],
       ['AWS_SECRET_ACCESS_KEY', ''],
       ['AWS_SESSION_TOKEN', ''],
+      ['AWS_ENDPOINT_URL_S3', ''],
     ]);
     return null;
   }
@@ -180,8 +181,8 @@ function parseGrants(raw) {
   const unique = [];
   const seen = new Set();
   for (const name of parts) {
-    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name)) {
-      throw new AuthError('Grant names must contain only letters, digits, dots, underscores, or hyphens.');
+    if (!/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(name)) {
+      throw new AuthError('Grant names must use lowercase letters, digits, and internal hyphens.');
     }
     if (!seen.has(name)) {
       seen.add(name);
@@ -255,9 +256,18 @@ function mask(value) {
   console.log(`::add-mask::${escaped}`);
 }
 
-function validGrantsResponse(grants) {
-  return Array.isArray(grants) && grants.length > 0 &&
-    grants.every((item) => typeof item === 'string' && item.length > 0);
+function validGrantsResponse(returned, requested) {
+  if (!Array.isArray(returned) || returned.length !== requested.length) {
+    return false;
+  }
+  const returnedSet = new Set();
+  for (const item of returned) {
+    if (typeof item !== 'string' || item.length === 0 || returnedSet.has(item)) {
+      return false;
+    }
+    returnedSet.add(item);
+  }
+  return requested.every((name) => returnedSet.has(name));
 }
 
 async function authenticate() {
@@ -294,7 +304,7 @@ async function authenticate() {
   }, 'Monoid Garden');
 
   if (!Number.isSafeInteger(credential?.expires_in) || credential.expires_in <= 0 ||
-      !validGrantsResponse(credential?.grants)) {
+      !validGrantsResponse(credential?.grants, grants)) {
     throw new AuthError('Monoid Garden returned invalid credentials.');
   }
 
@@ -311,6 +321,7 @@ async function authenticate() {
       ['AWS_ACCESS_KEY_ID', credential.access_key_id],
       ['AWS_SECRET_ACCESS_KEY', credential.secret_access_key],
       ['AWS_SESSION_TOKEN', credential.session_token],
+      ['AWS_ENDPOINT_URL_S3', `${origin.origin}/s3`],
     ]);
     console.log('Monoid Garden temporary S3 credentials are available for this job.');
     return;
