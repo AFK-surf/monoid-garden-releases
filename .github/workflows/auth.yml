@@ -1,11 +1,11 @@
-name: Registry Login
+name: Auth Action
 
 on:
   pull_request:
-    paths: [actions/registry-login/**, .github/workflows/registry-login.yml]
+    paths: [actions/auth/**, .github/workflows/auth.yml]
   push:
     branches: [main]
-    paths: [actions/registry-login/**, .github/workflows/registry-login.yml]
+    paths: [actions/auth/**, .github/workflows/auth.yml]
 
 permissions:
   contents: read
@@ -22,4 +22,4 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
-      - run: node --test actions/registry-login/login.test.cjs
+      - run: node --test actions/auth/auth.test.cjs
