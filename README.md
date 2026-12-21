@@ -33,17 +33,26 @@ garden --version
 
 ## Log in to the container registry from GitHub Actions
 
-A Monoid Garden workspace owner creates a GitHub Actions registry rule. Select a
-dedicated workspace agent and enter the workflow's repository name, numeric
-owner and repository IDs, workflow filename, exact Git ref, and event. Select
-the exact image repositories it can pull or push. A push rule also requires the
-job's GitHub environment. Use environment protection rules for publishing jobs.
+As a Monoid Garden workspace owner, open **Registry**, click the settings gear,
+and select **GitHub Actions** to create a rule. Choose a dedicated workspace
+agent and set the GitHub repository name, numeric owner and repository IDs,
+workflow filename, full Git ref, event, and allowed image paths. A push rule
+requires the job's GitHub environment. Use environment protection rules for
+publishing jobs.
 
-For example, this job publishes from
-`.github/workflows/publish.yml` when a push reaches `refs/heads/main`. The
-Garden rule is named `publish-images` and selects the `release` environment and
-the workspace-relative image repository `team/api`. Add every image repository
-the job needs on the same registry host to that rule.
+Prefer exact refs and image paths. Full branch refs (`refs/heads/...`), full tag
+refs (`refs/tags/...`), and workspace-relative image paths support `*` within a
+single path segment. A trailing `/**` matches descendants at any depth and
+excludes the path itself. Limit ref patterns to branches and tags whose workflow
+content you trust. An image path of `**` covers every image repository in the
+workspace, including ones created later. Test your matches before saving. When
+generating the workflow snippet, keep the GitHub repository and workflow
+bindings exact.
+
+The example uses `.github/workflows/publish.yml` and a rule named
+`publish-images` that grants push access to `team/api` for pushes to
+`refs/heads/main` in the `release` environment. Include all image repositories
+the job needs on the same registry host in the rule.
 
 ```yaml
 on:
@@ -61,7 +70,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: AFK-surf/monoid-garden-releases/actions/registry-login@<full-commit-sha>
+      - uses: AFK-surf/monoid-garden-releases/actions/registry-login@6b318e565a595b9555a29d0ac5992770d331a799
         with:
           workspace: example-workspace
           rule: publish-images
@@ -71,13 +80,10 @@ jobs:
           docker push "$image"
 ```
 
-Replace `<full-commit-sha>` with the full commit SHA of a reviewed version from
-this repository. The example builds from the checked-out repository's Dockerfile.
-For a pull-only job,
-grant the rule pull access to the selected repositories and run `docker pull`.
-Match the job's environment in the rule, or omit it from both. Use the optional
-`origin` input for a self-hosted Garden HTTPS origin and use its host and port in
-image references.
+For a pull-only job, grant pull access and run `docker pull`. Match the job's
+environment in the rule, or omit it from both. For self-hosted Garden, set the
+optional `origin` input to its HTTPS origin and use its host and port in image
+references.
 
 The action uses the runner's GitHub OIDC identity and requires no repository
 secret. If Garden returns HTTP 403, the Action logs the job's numeric owner ID,
