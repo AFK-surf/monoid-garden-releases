@@ -31,68 +31,80 @@ curl -fsSL "https://github.com/AFK-surf/monoid-garden-releases/releases/latest/d
 garden --version
 ```
 
-## Log in to the container registry from GitHub Actions
+## Authenticate from GitHub Actions
 
-As a Monoid Garden workspace owner, open **Registry**, click the settings gear,
-and select **GitHub Actions** to create a rule. Choose a dedicated workspace
-agent and set the GitHub repository name, numeric owner and repository IDs,
-workflow filename, full Git ref, event, and allowed image paths. A push rule
-requires the job's GitHub environment. Use environment protection rules for
-publishing jobs.
+Use `actions/auth` to exchange a GitHub Actions OIDC identity for scoped, short-lived Monoid Garden credentials without storing long-lived repository secrets.
 
-Prefer exact refs and image paths. Full branch refs (`refs/heads/...`), full tag
-refs (`refs/tags/...`), and workspace-relative image paths support `*` within a
-single path segment. A trailing `/**` matches descendants at any depth and
-excludes the path itself. Limit ref patterns to branches and tags whose workflow
-content you trust. An image path of `**` covers every image repository in the
-workspace, including ones created later. Test your matches before saving. When
-generating the workflow snippet, keep the GitHub repository and workflow
-bindings exact.
+As a Monoid Garden workspace owner, open **Workspace Settings → Workload Identity** to register the GitHub Actions provider (or reuse the workspace default) and create a rule. Bind the rule to a workspace agent, the GitHub repository and its numeric owner and repository IDs, the workflow filename, full Git ref, event, environment (required for any write grant), and named grants (for example `source`, `archive`, and `publish`). Copy the exact workspace OIDC `audience` from the rule page.
 
-The example uses `.github/workflows/publish.yml` and a rule named
-`publish-images` that grants push access to `team/api` for pushes to
-`refs/heads/main` in the `release` environment. Include all image repositories
-the job needs on the same registry host in the rule.
+Pin `AFK-surf/monoid-garden-releases/actions/auth` to a full commit SHA.
+
+### Inputs
+
+| Input | Required | Default | Description |
+| --- | --- | --- | --- |
+| `workspace` | Yes | — | Monoid Garden workspace slug. |
+| `rule` | Yes | — | Workload identity rule name. |
+| `grants` | Yes | — | Whitespace-separated grant names to request from the rule. |
+| `audience` | Yes | — | Exact OIDC audience copied from Monoid Garden workspace settings. |
+| `origin` | No | `https://monoid.garden` | Monoid Garden HTTPS origin. |
+| `target` | No | `garden` | Credential target: `garden`, `docker`, `git`, or `s3`. |
+
+### Targets
+
+Run `actions/auth` once per target with only the grants that target needs. Targets use isolated job state and do not overwrite one another:
+
+- `garden` (default): masks the token and exports `GARDEN_TOKEN` and `GARDEN_ORIGIN` for `garden` CLI, REST, and MCP requests.
+- `docker`: writes a job-private `DOCKER_CONFIG` (with Basic username `garden`) and removes it in the job post hook. Set up Buildx after login so it uses that directory.
+- `git`: writes a job-private Git credential store scoped strictly to the configured `origin` via `GIT_CONFIG_COUNT` and removes it in the job post hook. Credentials are never sent to external hosts.
+- `s3`: requests `format: "s3"` (Drive grants only), masks the credentials, and exports `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, and `AWS_ENDPOINT_URL_S3` (`<origin>/s3`) for S3 clients.
+
+### Example workflow
 
 ```yaml
 on:
   push:
-    branches: [main]
+    tags: ['v*']
 
 jobs:
-  publish:
+  release:
     runs-on: ubuntu-latest
-    environment: release
+    environment: production
     permissions:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: AFK-surf/monoid-garden-releases/actions/registry-login@6b318e565a595b9555a29d0ac5992770d331a799
+      - uses: AFK-surf/monoid-garden-releases/actions/auth@6e38a3151aec4c2df48b4cf8e4da5bd538d224e6
         with:
           workspace: example-workspace
-          rule: publish-images
+          rule: release
+          grants: source
+          audience: https://monoid.garden/oidc/01900000-0000-7000-8000-000000000001
+          target: git
+      - run: git clone https://monoid.garden/example-workspace/shop.git
+
+      - uses: AFK-surf/monoid-garden-releases/actions/auth@6e38a3151aec4c2df48b4cf8e4da5bd538d224e6
+        with:
+          workspace: example-workspace
+          rule: release
+          grants: archive
+          audience: https://monoid.garden/oidc/01900000-0000-7000-8000-000000000001
+          target: s3
       - run: |
-          image=monoid.garden/example-workspace/team/api:v1
-          docker build -t "$image" .
+          tar -czf build.tgz shop
+          aws --region us-east-1 s3 cp build.tgz s3://builds/shop/build.tgz
+
+      - uses: AFK-surf/monoid-garden-releases/actions/auth@6e38a3151aec4c2df48b4cf8e4da5bd538d224e6
+        with:
+          workspace: example-workspace
+          rule: release
+          grants: publish
+          audience: https://monoid.garden/oidc/01900000-0000-7000-8000-000000000001
+          target: docker
+      - run: |
+          image=monoid.garden/example-workspace/shop/api:v1
+          docker build -t "$image" shop
           docker push "$image"
 ```
 
-For a pull-only job, grant pull access and run `docker pull`. Match the job's
-environment in the rule, or omit it from both. For self-hosted Garden, set the
-optional `origin` input to its HTTPS origin and use its host and port in image
-references.
-
-The action uses the runner's GitHub OIDC identity and requires no repository
-secret. If Garden returns HTTP 403, the Action logs the job's numeric owner ID,
-repository ID, and workflow ref to help you configure the rule. Check the rule's
-event and environment as well.
-
-The action sets a job-local `DOCKER_CONFIG` for subsequent steps and removes it
-in its job cleanup hook. Set up Buildx after login so it uses that configuration.
-Run the action again before Docker work that needs fresh credentials. A second
-login replaces the job's registry credentials, keeps its Buildx files, and
-clears the previous credentials even if the exchange fails. Deleting a rule in
-Garden revokes credentials it issued.
+If Monoid Garden returns HTTP 403, the action logs the job's numeric owner ID, repository ID, and workflow ref to help diagnose rule conditions. Re-running `actions/auth` for a target clears that target's prior credentials before requesting new ones, so a failed refresh fails closed without affecting other targets. Deleting or updating a rule or provider in Monoid Garden immediately invalidates previously issued credentials.

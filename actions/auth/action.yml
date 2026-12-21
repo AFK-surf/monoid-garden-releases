@@ -1,0 +1,25 @@
+name: Monoid Garden Auth
+description: Exchange GitHub Actions OIDC identity for scoped, short-lived Monoid Garden credentials.
+inputs:
+  workspace:
+    description: Monoid Garden workspace slug.
+    required: true
+  rule:
+    description: Workload identity rule name.
+    required: true
+  grants:
+    description: Whitespace-separated grant names to request from the rule.
+    required: true
+  audience:
+    description: Exact OIDC audience copied from Monoid Garden workspace settings.
+    required: true
+  origin:
+    description: Monoid Garden HTTPS origin.
+    default: https://monoid.garden
+  target:
+    description: Credential target (garden, docker, git, or s3).
+    default: garden
+runs:
+  using: node24
+  main: auth.cjs
+  post: post.cjs
