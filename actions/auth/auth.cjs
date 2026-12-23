@@ -173,23 +173,12 @@ function originFrom(input) {
   }
 }
 
-function parseGrants(raw) {
-  const parts = (raw ?? '').trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) {
-    throw new AuthError('Set one or more grant names.');
+function rejectLegacyGrants(raw) {
+  if ((raw ?? '').trim() !== '') {
+    throw new AuthError(
+      'The grants input has been removed. Configure RBAC role bindings on the mapped member agent (using separate agents and rules where permissions differ) and remove grants from this workflow.',
+    );
   }
-  const unique = [];
-  const seen = new Set();
-  for (const name of parts) {
-    if (!/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(name)) {
-      throw new AuthError('Grant names must use lowercase letters, digits, and internal hyphens.');
-    }
-    if (!seen.has(name)) {
-      seen.add(name);
-      unique.push(name);
-    }
-  }
-  return unique;
 }
 
 function parseAudience(raw) {
@@ -256,20 +245,6 @@ function mask(value) {
   console.log(`::add-mask::${escaped}`);
 }
 
-function validGrantsResponse(returned, requested) {
-  if (!Array.isArray(returned) || returned.length !== requested.length) {
-    return false;
-  }
-  const returnedSet = new Set();
-  for (const item of returned) {
-    if (typeof item !== 'string' || item.length === 0 || returnedSet.has(item)) {
-      return false;
-    }
-    returnedSet.add(item);
-  }
-  return requested.every((name) => returnedSet.has(name));
-}
-
 async function authenticate() {
   const target = (env.INPUT_TARGET || 'garden').trim();
   if (!validTargets.has(target)) {
@@ -277,9 +252,9 @@ async function authenticate() {
   }
   const directory = prepareTarget(target);
 
+  rejectLegacyGrants(env.INPUT_GRANTS);
   const workspace = (env.INPUT_WORKSPACE ?? '').trim();
   const rule = (env.INPUT_RULE ?? '').trim();
-  const grants = parseGrants(env.INPUT_GRANTS);
   const audience = parseAudience(env.INPUT_AUDIENCE);
   const origin = originFrom((env.INPUT_ORIGIN || 'https://monoid.garden').trim());
   if (!/^[a-z0-9-]{3,63}$/.test(workspace) ||
@@ -300,11 +275,10 @@ async function authenticate() {
   const credential = await requestJson(new URL('/api/v1/auth/oidc/exchange', origin), {
     method: 'POST',
     headers: { authorization: `Bearer ${identity.value}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ workspace, rule, grants, format }),
+    body: JSON.stringify({ workspace, rule, format }),
   }, 'Monoid Garden');
 
-  if (!Number.isSafeInteger(credential?.expires_in) || credential.expires_in <= 0 ||
-      !validGrantsResponse(credential?.grants, grants)) {
+  if (!Number.isSafeInteger(credential?.expires_in) || credential.expires_in <= 0) {
     throw new AuthError('Monoid Garden returned invalid credentials.');
   }
 
