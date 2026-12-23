@@ -1,14 +1,11 @@
 name: Monoid Garden Auth
-description: Exchange GitHub Actions OIDC identity for scoped, short-lived Monoid Garden credentials.
+description: Exchange GitHub Actions OIDC identity for short-lived Monoid Garden credentials bound to the rule's member agent.
 inputs:
   workspace:
     description: Monoid Garden workspace slug.
     required: true
   rule:
     description: Workload identity rule name.
-    required: true
-  grants:
-    description: Whitespace-separated grant names to request from the rule.
     required: true
   audience:
     description: Exact OIDC audience copied from Monoid Garden workspace settings.

@@ -87,30 +87,22 @@ test('OIDC exchange across garden, docker, git, and s3 targets without interfere
           redirect();
         } else if (mode === 'deny') {
           send(403, { error: 'forbidden', detail: gardenToken });
-        } else if (mode === 'grant-mismatch') {
-          const body = JSON.parse(rawBody);
-          send(200, {
-            access_token: nextGardenToken,
-            token_type: 'Bearer',
-            expires_in: 900,
-            grants: [...body.grants, 'unexpected'],
-          });
         } else {
           const body = JSON.parse(rawBody);
-          if (body.format === 's3') {
+          if ('grants' in body) {
+            send(400, { error: 'invalid_body' });
+          } else if (body.format === 's3') {
             send(200, {
               access_key_id: s3KeyId,
               secret_access_key: s3Secret,
               session_token: s3Session,
               expires_in: 900,
-              grants: body.grants,
             });
           } else {
             send(200, {
               access_token: nextGardenToken,
               token_type: 'Bearer',
               expires_in: 900,
-              grants: body.grants,
             });
           }
         }
@@ -192,7 +184,6 @@ test('OIDC exchange across garden, docker, git, and s3 targets without interfere
   nextGardenToken = gardenToken;
   const gardenStep = await runStep({
     ...baseInputs,
-    INPUT_GRANTS: 'source\n  archive  source',
   });
   assert.equal(gardenStep.status, 0);
   assert.deepEqual(gardenStep.masks, [jwt, gardenToken]);
@@ -202,7 +193,7 @@ test('OIDC exchange across garden, docker, git, and s3 targets without interfere
   assert.deepEqual(requests, [
     ['GET', '/oidc', [['api-version', '1.0'], ['audience', audience]], `Bearer ${requestToken}`, ''],
     ['POST', '/api/v1/auth/oidc/exchange', [], `Bearer ${jwt}`,
-      JSON.stringify({ workspace: 'example-workspace', rule: 'release', grants: ['source', 'archive'], format: 'garden' })],
+      JSON.stringify({ workspace: 'example-workspace', rule: 'release', format: 'garden' })],
   ]);
 
   // 2. Target: docker (must not disturb GARDEN_TOKEN)
@@ -210,7 +201,6 @@ test('OIDC exchange across garden, docker, git, and s3 targets without interfere
   nextGardenToken = dockerToken;
   const dockerStep = await runStep({
     ...baseInputs,
-    INPUT_GRANTS: 'publish',
     INPUT_TARGET: 'docker',
   });
   assert.equal(dockerStep.status, 0);
@@ -234,7 +224,6 @@ test('OIDC exchange across garden, docker, git, and s3 targets without interfere
   nextGardenToken = gitToken;
   const gitStep = await runStep({
     ...baseInputs,
-    INPUT_GRANTS: 'source',
     INPUT_TARGET: 'git',
   });
   assert.equal(gitStep.status, 0);
@@ -257,7 +246,6 @@ test('OIDC exchange across garden, docker, git, and s3 targets without interfere
   requests.length = 0;
   const s3Step = await runStep({
     ...baseInputs,
-    INPUT_GRANTS: 'archive',
     INPUT_TARGET: 's3',
   });
   assert.equal(s3Step.status, 0);
@@ -271,7 +259,6 @@ test('OIDC exchange across garden, docker, git, and s3 targets without interfere
   assert.equal(requests[1][4], JSON.stringify({
     workspace: 'example-workspace',
     rule: 'release',
-    grants: ['archive'],
     format: 's3',
   }));
 
@@ -282,12 +269,12 @@ test('OIDC exchange across garden, docker, git, and s3 targets without interfere
   for (const failure of ['bad-input', 'oidc-redirect', 'garden-redirect', 'deny']) {
     mode = 'allow';
     nextGardenToken = dockerToken;
-    assert.equal((await runStep({ ...baseInputs, INPUT_GRANTS: 'publish', INPUT_TARGET: 'docker' })).status, 0);
+    assert.equal((await runStep({ ...baseInputs, INPUT_TARGET: 'docker' })).status, 0);
     requests.length = 0;
     mode = failure;
     const callInputs = failure === 'bad-input'
-      ? { ...baseInputs, INPUT_GRANTS: 'publish', INPUT_TARGET: 'docker', INPUT_ORIGIN: `${origin}/bad` }
-      : { ...baseInputs, INPUT_GRANTS: 'publish', INPUT_TARGET: 'docker' };
+      ? { ...baseInputs, INPUT_TARGET: 'docker', INPUT_ORIGIN: `${origin}/bad` }
+      : { ...baseInputs, INPUT_TARGET: 'docker' };
     const result = await runStep(callInputs);
     assert.equal(result.status, 1);
     assert.deepEqual(result.masks, ['garden-redirect', 'deny'].includes(failure) ? [jwt] : []);
@@ -303,43 +290,43 @@ test('OIDC exchange across garden, docker, git, and s3 targets without interfere
 
   // Fail-closed for git, garden, and s3 individually
   mode = 'deny';
-  assert.equal((await runStep({ ...baseInputs, INPUT_GRANTS: 'source', INPUT_TARGET: 'git' })).status, 1);
+  assert.equal((await runStep({ ...baseInputs, INPUT_TARGET: 'git' })).status, 1);
   assert.equal(fs.readFileSync(gitCreds, 'utf8'), '');
   assert.equal(gitCredentialFill(jobEnv, origin), '');
 
-  assert.equal((await runStep({ ...baseInputs, INPUT_GRANTS: 'source', INPUT_TARGET: 'garden' })).status, 1);
+  assert.equal((await runStep({ ...baseInputs, INPUT_TARGET: 'garden' })).status, 1);
   assert.equal(jobEnv.GARDEN_TOKEN, '');
 
-  assert.equal((await runStep({ ...baseInputs, INPUT_GRANTS: 'archive', INPUT_TARGET: 's3' })).status, 1);
+  assert.equal((await runStep({ ...baseInputs, INPUT_TARGET: 's3' })).status, 1);
   assert.equal(jobEnv.AWS_ACCESS_KEY_ID, '');
   assert.equal(jobEnv.AWS_SECRET_ACCESS_KEY, '');
   assert.equal(jobEnv.AWS_SESSION_TOKEN, '');
   assert.equal(jobEnv.AWS_ENDPOINT_URL_S3, '');
 
-  // Reject response grants mismatch
-  mode = 'grant-mismatch';
-  const mismatchStep = await runStep({ ...baseInputs, INPUT_GRANTS: 'source', INPUT_TARGET: 'garden' });
-  assert.equal(mismatchStep.status, 1);
-  assert.equal(jobEnv.GARDEN_TOKEN, '');
-
-  // Reject empty grants, uppercase/underscore grants, missing audience, and invalid target; allow long valid grant names
+  // Explicitly reject non-empty legacy INPUT_GRANTS without calling OIDC or Garden
   mode = 'allow';
-  const longGrant = 'a'.repeat(80);
   nextGardenToken = gardenToken;
-  const longGrantStep = await runStep({ ...baseInputs, INPUT_GRANTS: longGrant, INPUT_TARGET: 'garden' });
-  assert.equal(longGrantStep.status, 0);
+  assert.equal((await runStep({ ...baseInputs, INPUT_TARGET: 'garden' })).status, 0);
   assert.equal(jobEnv.GARDEN_TOKEN, gardenToken);
-  assert.equal((await runStep({ ...baseInputs, INPUT_GRANTS: '   ', INPUT_TARGET: 'garden' })).status, 1);
-  assert.equal((await runStep({ ...baseInputs, INPUT_GRANTS: 'Source', INPUT_TARGET: 'garden' })).status, 1);
-  assert.equal((await runStep({ ...baseInputs, INPUT_GRANTS: 'bad_grant', INPUT_TARGET: 'garden' })).status, 1);
-  assert.equal((await runStep({ ...baseInputs, INPUT_GRANTS: 'source', INPUT_AUDIENCE: '', INPUT_TARGET: 'garden' })).status, 1);
-  assert.equal((await runStep({ ...baseInputs, INPUT_GRANTS: 'source', INPUT_TARGET: 'unknown' })).status, 1);
+  requests.length = 0;
+  const legacyGrantsStep = await runStep({
+    ...baseInputs,
+    INPUT_GRANTS: 'source',
+    INPUT_TARGET: 'garden',
+  });
+  assert.equal(legacyGrantsStep.status, 1);
+  assert.equal(requests.length, 0);
+  assert.equal(jobEnv.GARDEN_TOKEN, '');
+  assert.ok(legacyGrantsStep.lines.some((line) => line.includes('grants input has been removed')));
+
+  // Reject missing audience and invalid target
+  assert.equal((await runStep({ ...baseInputs, INPUT_AUDIENCE: '', INPUT_TARGET: 'garden' })).status, 1);
+  assert.equal((await runStep({ ...baseInputs, INPUT_TARGET: 'unknown' })).status, 1);
 
   // Sanitize workflow ref on 403
   mode = 'deny';
   const invalidRef = await runStep({
     ...baseInputs,
-    INPUT_GRANTS: 'source',
     GITHUB_WORKFLOW_REF: `${workflowRef}\n::notice::unexpected`,
   });
   assert.equal(invalidRef.status, 1);
